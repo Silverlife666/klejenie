@@ -92,7 +92,7 @@ label.file input{display:none}
 <label>Uwagi<textarea id="eNotes"></textarea></label><button class="ok" onclick="saveEdit()">💾 Zapisz zmiany</button> <button onclick="cancelEdit()">Anuluj</button></div></div>
 
 <script>
-const APP_VERSION='1.15.0',API_URL='https://hjadatjvyrjexgmicggi.supabase.co/functions/v1/klejenie-sync',LS='klejenieOffline';
+const APP_VERSION='1.16.0',API_URL='https://hjadatjvyrjexgmicggi.supabase.co/functions/v1/klejenie-sync',LS='klejenieOffline';
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),today=()=>ymd(new Date());
 const fdate=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(d||'');return m?m[3]+'.'+m[2]+'.'+m[1]:(d||'—')};
@@ -779,11 +779,25 @@ function render(){if(!gate())return;const u=me(),c=state.cfg;
   return[...names].map(n=>{const o=W.ord[n]||{},oi=info(n),av=A(o),tg=+o.target||+oi.target||0,dn=DONE(o);
     return{n,pos:n in P.best?P.best[n]:999,m:(P.mach[n]||[]).join(', '),tg,dn,av,due:oi.due||'',tbd:!!oi.due_tbd,closed:!!oi.closed,left:tg?Math.max(tg-dn,0):null}})
    .filter(r=>!r.closed&&(r.av>0||r.pos<999)&&(r.left===null||r.left>0||r.av>0)).sort((a,b)=>a.pos-b.pos||(a.due||'9').localeCompare(b.due||'9')||a.n.localeCompare(b.n))}
+ /* ===== szacowany koniec całego łańcucha: Rolsiarka, Pakowanie, Klejenie – każdy etap wg własnego tempa, całość = najpóźniejszy ===== */
+ const wdn=()=>+state.cfg.workDays||5,fwin=()=>+state.cfg.fcWin||7;
+ function paceOf(L){const d={};L.forEach(x=>{if(x.q>0)d[x.date]=(d[x.date]||0)+x.q});const ks=Object.keys(d).sort().slice(-fwin());return{pace:ks.length?ks.reduce((a,k)=>a+d[k],0)/ks.length:0,n:ks.length,td:!!d[today()]}}
+ function addWork(n,td){const w=wdn(),c=new Date();if(td)c.setDate(c.getDate()+1);let k=0;for(let g=0;g<4000;g++){const dw=c.getDay();if((w===7||(dw>=1&&dw<=w))&&++k===n)return ymd(c);c.setDate(c.getDate()+1)}return null}
+ function chain(n,W){const o=W.ord[n]||{},tg=+o.target||+(info(n).target)||0;if(!tg)return null;
+  const S=[['R',tg-(+o.roll||0),paceOf(W.R.filter(r=>r.order===n).map(r=>({date:r.date,q:r.produced})))],
+   ['P',tg-(+o.packed||0),paceOf(W.P.filter(p=>(W.ro.get(p.src_uid)?.order||p.order)===n).map(p=>({date:p.date,q:p.packed})))],
+   ['K',tg-(+o.glued||0),paceOf(state.entries.filter(e=>e.order===n&&e.wip).map(e=>({date:e.date,q:+e.produced||0})))]];
+  let end='',unk=false;const det=[];
+  S.forEach(([k,left,p])=>{if(left<=0){det.push(k+' gotowe');return}if(!(p.pace>0)){unk=true;det.push(k+' brak danych');return}const d=addWork(Math.ceil(left/p.pace),p.td);if(!d){unk=true;return}det.push(k+' '+fdate(d).slice(0,5));if(d>end)end=d});
+  return{end,unk,det:det.join(' · ')}}
+ const chainCell=(r,W)=>{const c=chain(r.n,W);if(!c)return'<td>—</td>';if(!c.end)return`<td class="hint" title="${esc(c.det)}">${c.unk?'brak danych':'gotowe'}</td>`;
+  const late=r.due&&c.end>r.due,k=r.due?Math.round((Date.parse(c.end)-Date.parse(r.due))/864e5):0;
+  return`<td title="${esc(c.det)}"><b>${fdate(c.end)}</b>${c.unk?' <span class="hint">(wstępnie)</span>':''}<br><span class="hint" style="font-size:.72rem">${esc(c.det)}</span>${r.due?'<br>'+(late?'<span class="warn">⚠ po terminie o '+k+' dni</span>':'<span style="color:var(--green);font-weight:700">w terminie (zapas '+(-k)+' dni)</span>'):''}</td>`};
  const days=d=>Math.round((Date.parse(d)-Date.parse(today()))/864e5);
  const st=r=>{if(!r.due)return r.tbd?'<span class="hint">termin do ustalenia</span>':'—';const k=days(r.due);return k<0?'<span class="warn">⚠ po terminie ('+(-k)+' dni)</span>':k<=3?'<span class="warn">pilne ('+k+' dni)</span>':'<span style="color:var(--green);font-weight:700">'+k+' dni</span>'};
- function renderPlan(){const L=rows(),pl=(X.roll&&X.roll.plans)||[];
-  $('plan').innerHTML=`<div class="panel"><h3>Plan produkcji</h3><p class="hint">👁 Tylko podgląd – kolejność ustala Właściciel lub Administrator w Etapie 1 (Rolsiarka → Plan produkcji). Zlecenia są ustawione wg miejsca w kolejce maszyn; pierwsze to to, które trzeba zrobić teraz. Pokazane są tylko zlecenia, które mają coś do sklejenia albo są w planie.</p>${X.roll?'':'<p class="warn">Brak danych z Rolsiarki – kliknij „Odśwież z chmury”.</p>'}${X.roll&&!pl.length?'<p class="hint">Plan w Etapie 1 jest jeszcze pusty – zlecenia są ułożone wg terminu.</p>':''}`+
-   (L.length?'<table><tr><th>#</th><th>Zlecenie</th><th>Maszyny (Rolsiarka)</th><th>Cel</th><th>Sklejono</th><th>Do klejenia (WIP 2)</th><th>Termin</th><th>Termin za</th></tr>'+L.map((r,i)=>`<tr${i===0?' style="font-weight:700"':''}><td>${i===0?'▶ teraz':i+1}</td><td>${esc(r.n)}${r.pos===999?' <span class="hint">(poza planem)</span>':''}</td><td>${esc(r.m)||'—'}</td><td>${r.tg||'—'}</td><td>${r.dn}</td><td>${r.av}</td><td>${r.due?fdate(r.due):'—'}</td><td>${st(r)}</td></tr>`).join('')+'</table>':'<p class="hint">Brak zleceń do pokazania.</p>')+'</div>'}
+ function renderPlan(){const W0=wipModel(),L=rows(),pl=(X.roll&&X.roll.plans)||[];
+  $('plan').innerHTML=`<div class="panel"><h3>Plan produkcji</h3><p class="hint">👁 Tylko podgląd – kolejność ustala Właściciel lub Administrator w Etapie 1 (Rolsiarka → Plan produkcji). Zlecenia są ustawione wg miejsca w kolejce maszyn; pierwsze to to, które trzeba zrobić teraz. „Koniec całości” to szacunek: każdy etap (Rolsiarka R, Pakowanie P, Klejenie K) liczony wg własnego średniego tempa z ostatnich dni produkcji i dni pracy z Konfiguracji; całość kończy się, gdy skończy najwolniejszy etap. Pokazane są tylko zlecenia, które mają coś do sklejenia albo są w planie.</p>${X.roll?'':'<p class="warn">Brak danych z Rolsiarki – kliknij „Odśwież z chmury”.</p>'}${X.roll&&!pl.length?'<p class="hint">Plan w Etapie 1 jest jeszcze pusty – zlecenia są ułożone wg terminu.</p>':''}`+
+   (L.length?'<table><tr><th>#</th><th>Zlecenie</th><th>Maszyny (Rolsiarka)</th><th>Cel</th><th>Sklejono</th><th>Do klejenia (WIP 2)</th><th>Termin</th><th>Termin za</th><th>Koniec całości (szac.)</th></tr>'+L.map((r,i)=>`<tr${i===0?' style="font-weight:700"':''}><td>${i===0?'▶ teraz':i+1}</td><td>${esc(r.n)}${r.pos===999?' <span class="hint">(poza planem)</span>':''}</td><td>${esc(r.m)||'—'}</td><td>${r.tg||'—'}</td><td>${r.dn}</td><td>${r.av}</td><td>${r.due?fdate(r.due):'—'}</td><td>${st(r)}</td>${chainCell(r,W0)}</tr>`).join('')+'</table>':'<p class="hint">Brak zleceń do pokazania.</p>')+'</div>'}
  let lastAuto='';
  function planBar(){const b=$('planBar'),L=rows().filter(r=>r.av>0);if(!L.length){b.style.display='none';b.innerHTML='';return}const cur=$('order').value,f=L[0];
   b.style.display='';b.innerHTML=`📋 <b>Plan:</b> teraz <b>${esc(f.n)}</b> (do sklejenia ${f.av} szt.${f.due?', termin '+fdate(f.due):''})`+(cur!==f.n?` <button type="button" data-n="${esc(f.n)}" onclick="planPick(this.dataset.n)">wybierz</button>`:' ✔')+
@@ -793,7 +807,7 @@ function render(){if(!gate())return;const u=me(),c=state.cfg;
  $('order').addEventListener('change',()=>{try{planBar()}catch(_){}});
  const _pr=render;render=function(){const r=_pr.apply(this,arguments);try{if(!me())return r;planMig();if(!can('plan.view'))return r;autoPick();planBar();if($('plan').classList.contains('show'))renderPlan()}catch(e){console.error(e)}return r};
 })();
-$('appTitle').textContent='🧴 Etap 3 · Klejenie - statystyka końcowa · v'+APP_VERSION;render();
+const MES_REL='2026.12.12';$('appTitle').textContent='🧴 Etap 3 · Klejenie - statystyka końcowa · v'+APP_VERSION+' · MES '+MES_REL;render();
 (async()=>{setSync('Pobieranie z chmury...');try{const r=await getCloud(),need=needPush(r),ch=mergeChanged(r);saveLocal();if(ch)render();if(need)await push();else setSync('Gotowy')}catch(e){setSync('Praca lokalna (brak sieci)')}synced=true;render();refreshX()})();
 setInterval(()=>{if(!document.hidden&&me())refreshX()},60000);
 </script><script>
